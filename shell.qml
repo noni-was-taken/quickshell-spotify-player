@@ -462,7 +462,7 @@ ShellRoot {
             property real energy: root.energy
             property real aspect: win.width / win.height
             property vector2d mouse: root.pointer
-            property real style: root.ytMode ? 5 + root.ytStyle : root.bgStyle === 6 ? 6.2 : root.bgStyle   // 6.2 = Light rain in the Spotify layout
+            property real style: root.ytMode ? 5 + root.ytStyle : root.bgStyle === 6 ? 6.2 : root.bgStyle === 7 ? 7.2 : root.bgStyle   // x.2 = Light rain / Prism in the Spotify layout
             property real clock: root.seconds
             property vector2d slowMouse: root.slowPointer
             property vector2d drag: {

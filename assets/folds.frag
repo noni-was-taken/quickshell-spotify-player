@@ -333,7 +333,7 @@ vec3 prismLight(vec2 p, vec2 c, vec2 r, float ang, float split) {
     vec2 dir = vec2(cos(ang + 0.6), sin(ang + 0.6)) * split;
     return vec3(lightPatch(p + dir, c, r, ang), lightPatch(p, c, r, ang), lightPatch(p - dir * 1.4, c, r * 1.05, ang));
 }
-vec3 prism(vec2 p) {
+vec3 prism(vec2 p, float spotify) {
     vec2 look = abs(slowMouse.x) > 50.0 ? vec2(0.0) : slowMouse;
     vec2 q = p + look * 0.05;
     // the surface: deep shadow upper left, a lit blue-grey plane lower right
@@ -351,6 +351,17 @@ vec3 prism(vec2 p) {
         vec2 r = size * (1.0 + 0.1 * sin(clock * 0.25 + fk * 1.7));
         float breathe = 0.7 + 0.3 * sin(clock * (0.15 + 0.1 * h1(fk)) + fk * 2.0);
         light += prismLight(q, c, r, -0.5 + 0.25 * h1(fk + 11.0), 0.035 + 0.025 * h1(fk + 13.0)) * breathe * (fk < 0.5 ? 1.3 : 1.0);
+    }
+    if (spotify > 0.5) {    // the Spotify player has no video in the middle: a few more patches fill it, softer so lyrics stay readable
+        for (int k = 0; k < 5; k++) {
+            float fk = float(k) + 20.0;
+            vec2 home = k == 0 ? vec2(0.05, -0.45) : k == 1 ? vec2(0.7, 0.1) : k == 2 ? vec2(-0.25, 0.4) : k == 3 ? vec2(1.0, -0.5) : vec2(0.45, 0.62);
+            float sp = 0.035 + 0.03 * h1(fk);
+            vec2 c = home + vec2(sin(clock * sp + fk), cos(clock * sp * 0.8 + fk * 1.3)) * vec2(0.18, 0.1);
+            vec2 r = vec2(0.24, 0.12) * (0.8 + 0.4 * h1(fk + 2.0)) * (1.0 + 0.1 * sin(clock * 0.22 + fk));
+            float breathe = 0.55 + 0.25 * sin(clock * (0.14 + 0.1 * h1(fk + 4.0)) + fk);
+            light += prismLight(q, c, r, -0.5 + 0.25 * h1(fk + 11.0), 0.04) * breathe * 0.75;
+        }
     }
     // window slits: bright bars in the top right, shimmering
     vec2 wq = q - vec2(1.35, -0.78) - look * 0.04;
@@ -400,6 +411,6 @@ vec3 balance(vec2 p) {
 void main() {
     vec2 p = (qt_TexCoord0 - 0.5) * vec2(aspect, 1.0) * 2.0;
     vec3 col = style < 0.5 ? silk(p) : style < 1.5 ? waterHalftone(p) : style < 2.5 ? currents(p) : style < 3.5 ? lava(p)
-             : style < 4.5 ? beach(p) : style < 5.5 ? cosmic(p) : style < 6.5 ? lightRain(p, step(6.1, style)) : style < 7.5 ? prism(p) : balance(p);
+             : style < 4.5 ? beach(p) : style < 5.5 ? cosmic(p) : style < 6.5 ? lightRain(p, step(6.1, style)) : style < 7.5 ? prism(p, step(7.1, style)) : balance(p);
     fragColor = vec4(min(col, vec3(1.0)), 1.0) * qt_Opacity;
 }
