@@ -62,33 +62,55 @@ Search, playback and the queue use your Spotify account. The official Spotify ap
 | Key | Action |
 | --- | --- |
 | Enter | Search |
-| Up / Down, then Enter | Pick and play a result |
+| Up / Down, then Enter | Pick a result and play just that song, followed by a mix |
+| Ctrl+Enter, or **From album** | Play the song inside its album |
 | Shift+Enter, or the + button | Add a result to the queue |
 | Space | Pause or play |
 | Left / Right | Previous or next song |
 | D, or the DJ button | Start Spotify's DJ |
-| B | Change the background |
-| Escape | Close search, then close the player |
+| B | Next background |
+| Shift+B | Browse all backgrounds |
+| Escape | Close search or the browser, then close the player |
 
 Closing the player keeps the music playing. While it is open, the screen won't lock or turn off from idling.
+
+The mix after a single song is a few other songs by the same artist plus songs from your Liked Songs.
 
 In **Up next**, click a song to play it now, or right-click to remove it. Spotify has no way for apps to remove a queued song, so a removed song is hidden and skipped when it comes up.
 
 ## Backgrounds
 
-Press **B** to cycle through them. All use the song's genre colours, react to the bass and respond gently to the mouse.
+Press **B** for the next one, or **Shift+B** to browse them all.
+
+In the browser:
+
+| Key | Action |
+| --- | --- |
+| Arrows, then Enter | Pick and use a background |
+| F, or the heart | Add to or remove from Favorites |
+| C, or **In shuffle** | Take the category in or out of the shuffle |
+| S, or **Shuffle on** | Turn the shuffle on or off |
+| Escape | Close the browser |
+
+With shuffle on, each open picks a different background from the chosen categories. With it off, the player opens with the last background you used. Your choices are saved in `~/.local/state/quickshell`.
+
+**Color and light**, and **Space**, use the song's genre colours and react to the bass:
 
 - **Silk**: folding sheets of colour that move like fabric under the mouse
 - **Water**: halftone dots on a sheet of water. Moving the mouse sends ripples through the dots, and bass hits set off small quakes in random spots
 - **Starfield**: white stars at three depths drifting through nebulae in the genre's colours
 - **Lava lamp**: soft blobs that merge and split
-- **Pixel beach**: a pixel-art sunset with waves running up the sand
-- **Cosmic**: a glowing planet arc in the genre's colours
-- **Light rain**: soft blue clouds with gold sunlight and threads of light
-- **Prism**: out-of-focus window light splitting into colour
+- **Cosmic**: a glowing planet arc in the genre's colours, with stars, shooting stars and city lights on its dark side
 - **Balance**: soft sweeps of grey light on black with one warm smear of colour, under heavy grain
 
-Each time you open the player it picks a different background.
+**Pixel art** scenes move on their own:
+
+- **Cloudy sky**: clouds drifting at three speeds
+- **Twilight field**: a castle at dusk, a swaying tree and wandering lights
+- **Forest**: trees in the wind, low fog and falling leaves
+- **Night town**: lit windows, chimney smoke and twinkling stars
+- **Ruins**: a campfire in an old archway, and something on the stairs behind it
+- **Pixel beach**: a sunset with waves running up the sand, in the genre's colours
 
 ## Customize
 

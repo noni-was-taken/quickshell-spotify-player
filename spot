@@ -273,6 +273,26 @@ def genre(artist):  # Spotify gives no genres here, so use MusicBrainz's artist 
     return cache[artist]
 
 
+def song_mix(uri):
+    # Spotify won't give this app recommendations or related artists, so Up next is built from what it can read:
+    # a few other songs by the same artist (from other albums) and songs from your Liked Songs, shuffled.
+    # ponytail: no genre matching between them; filter the liked songs by genre() if the mix feels too random.
+    import random
+    t = api("GET", "/tracks/" + uri.split(":")[-1])
+    seen = {uri}, {t["name"].lower()}
+    def fresh(x):
+        if x["uri"] in seen[0] or x["name"].lower() in seen[1]:
+            return False
+        seen[0].add(x["uri"]); seen[1].add(x["name"].lower())
+        return True
+    q = up.urlencode({"q": 'artist:"%s"' % t["artists"][0]["name"].replace('"', ""), "type": "track", "limit": 10})
+    same = [x for x in api("GET", "/search?" + q)["tracks"]["items"] if x["album"]["id"] != t["album"]["id"] and fresh(x)][:4]
+    liked = [i["track"] for i in (api("GET", "/me/tracks?limit=50") or {}).get("items", []) if i.get("track")]
+    random.shuffle(liked)
+    mix = same + [x for x in liked if fresh(x)][:16]
+    random.shuffle(mix)
+    return [x["uri"] for x in mix]
+
 def main(cmd, a):
     if cmd == "search":
         q = up.urlencode({"q": a[0], "type": "track", "limit": 10})
@@ -300,8 +320,10 @@ def main(cmd, a):
     if cmd == "lyrics":
         return dict(lyrics(*a[1:]), uri=a[0])
     # Spotify's web "play" wipes the desktop app's state, so transport goes through the app's own MPRIS.
-    if cmd == "play":
+    if cmd == "play":       # from its album: the app plays the song in its album, so the album follows
         mpris("OpenUri", "s", a[0])
+    elif cmd == "song":     # just this song, then a mix instead of its album
+        api("PUT", "/me/player/play?device_id=" + device_id(), {"uris": [a[0]] + song_mix(a[0])})
     elif cmd == "skip":
         for _ in range(int(a[0])):
             mpris("Next")

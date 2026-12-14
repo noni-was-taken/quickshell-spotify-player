@@ -2,7 +2,7 @@
 //   qs -c music                         start (autostart.lua does this)
 //   qs -c music ipc call music toggle   open/close (Alt+S)
 //   qs -c music ipc call music search "text"   open with the search already filled in (testing)
-// Keys: Enter search, Space pause, Left/Right prev/next, D Spotify DJ, B background look, Escape close. In search: Up/Down + Enter plays, Shift+Enter or + adds to the queue, Escape goes back.
+// Keys: Enter search, Space pause, Left/Right prev/next, D Spotify DJ, B next background, Shift+B background browser (favorites, shuffle), Escape close. In search: Up/Down + Enter plays, Shift+Enter or + adds to the queue, Escape goes back.
 // Closing keeps the music playing (the hidden official Spotify app plays it; it starts on first open, quits after 10 idle minutes).
 // Spotify and LRCLIB calls go through ./spot. assets/ holds the pre-rendered mesh, grain, vignette and record.
 import QtQuick
@@ -26,6 +26,7 @@ ShellRoot {
     property string resultsFor: ""
     property int selected: 0
     property string error: ""
+    readonly property bool loading: searching && input.text.trim() !== "" && resultsFor !== input.text && !error
     property var now: ({})          // {uri,name,artist,album,art,ms,playing,pos,volume}
     property var queue: []
     property var removed: []        // Spotify has no "remove from queue" call: these are hidden here and skipped when they come up
@@ -89,7 +90,7 @@ ShellRoot {
     function run(args, done) { job.createObject(root, { command: [spot].concat(args), done: done || null }); }
 
     property var openScreen: Quickshell.screens[0]      // chosen once on open, so moving the mouse to another monitor doesn't drag it along
-    function open() { bgStyle = (bgStyle + 1 + Math.floor(Math.random() * (bgStyles.length - 1))) % bgStyles.length;   // a different background each time
+    function open() { if (prefs.shuffle) shuffleBackground();
         openScreen = Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0]; idleMinutes = 0; run(["ensure"]); refresh(); shown = true; }
     function refresh() {
         run(["status"], s => {
@@ -122,9 +123,9 @@ ShellRoot {
     }
     function openSearch() { searching = true; input.text = ""; results = []; resultsFor = ""; input.forceActiveFocus(); }
     function closeSearch() { searching = false; keys.forceActiveFocus(); }
-    function play(i) {
+    function play(i, fromAlbum) {       // just the song, or the song inside its album (the album keeps playing after it)
         if (!results[i]) return;
-        run(["play", results[i].uri], () => settle.restart());
+        run([fromAlbum ? "play" : "song", results[i].uri], () => settle.restart());
         closeSearch();
     }
     function startDj() { run(["dj"], () => settle.restart()); settle.restart(); }
@@ -151,36 +152,12 @@ ShellRoot {
         function open(): void { root.open() }
         function close(): void { root.shown = false }
         function style(i: int): void { root.setStyle(i) }
+        function browse(): void { root.open(); root.openBrowser(); }
         function search(q: string): void { root.open(); root.openSearch(); input.text = q }
     }
 
-    readonly property var prismPalettes: [         // surface, warm light, cool fringe, shadow
-        ["#3c4a5c", "#ffd9b0", "#5f8fff", "#0c1118"],
-        ["#45475e", "#ffcaa0", "#7a8cff", "#0e0f19"],
-        ["#3a5058", "#fff0c8", "#4fb0ff", "#0a1416"]
-    ]
-    readonly property var rainPalettes: [          // sun glow (gold), light (gold), cloud shadow (blue), sky (blue)
-        ["#e0a040", "#ffd37a", "#3c5a86", "#2a4a78"],
-        ["#e8b450", "#ffe2a0", "#36507a", "#24406c"],
-        ["#d89a3a", "#ffcc6a", "#425f8c", "#2e5080"]
-    ]
-    function mixc(a, b, t) { a = Qt.color(a); b = Qt.color(b); return Qt.rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1); }
-    // Light rain, Prism and Balance keep their own look on the Spotify player, and the genre comes in through the light:
-    //   Light rain: the sun takes the genre's colour, like a different time of day; the sky stays blue
-    //   Prism: the colour fringes of the light take the genre's two colours; the surface stays
-    //   Balance: the grey stays; the smear runs through the genre's colours
-    function spotifyThemeColor(k) {
-        const g1 = Qt.lighter(c1, 1.7), g2 = Qt.lighter(c2, 1.5), g3 = Qt.lighter(c3, 1.9);
-        if (bgStyle === 6) return k === 0 ? mixc(themeColor(1, 0), g2, 0.6) : k === 1 ? mixc(themeColor(1, 1), g2, 0.45) : themeColor(1, k);
-        if (bgStyle === 7) return k === 1 ? g1 : k === 2 ? g2 : themeColor(2, k);
-        return [g1, g1, g2, g3][k];        // Balance
-    }
-    function themeColor(theme, k) {      // Light rain (1) or Prism (2) colours, slowly travelling through their palettes, a minute each
-        const pal = theme === 1 ? rainPalettes : prismPalettes;
-        const ph = (seconds / 60) % pal.length;
-        const i = Math.floor(ph), t = ph - i, e = t * t * (3 - 2 * t);
-        return mixc(pal[i][k], pal[(i + 1) % pal.length][k], e);
-    }
+    // Balance keeps its grey light; the smear runs through the genre's colours, lightened
+    readonly property var balanceColors: [Qt.lighter(c1, 1.7), Qt.lighter(c1, 1.7), Qt.lighter(c2, 1.5), Qt.lighter(c3, 1.9)]
     property real lastTick: 0
     Timer {     // smooth position between polls
         running: root.shown && root.playing
@@ -210,12 +187,82 @@ ShellRoot {
     property real energy: 0
     // Fabric: the folds near the pointer get dragged a little as it moves, then settle back. Not a follow effect.
     // Background looks, all driven by the same folds, colours, bass and mouse. B cycles them.
-    readonly property var bgStyles: ["Silk", "Water", "Starfield", "Lava lamp", "Pixel beach", "Cosmic", "Light rain", "Prism", "Balance"]
+    readonly property var bgStyles: ["Silk", "Water", "Starfield", "Lava lamp", "Pixel beach", "Cosmic", "Balance", "Cloudy sky", "Night town", "Forest", "Ruins", "Twilight field"]
+    // pixel-art backgrounds (bgStyle 7 and up), 480x270 art in assets/pixel: a still, a 32-frame strip of what moves,
+    // and cloud layers drifting at the given speeds (art pixels a second)
+    readonly property var pixelScenes: [
+        { art: "sky", anim: false, clouds: [1, 1.8, 3] },
+        { art: "town", anim: true, clouds: [1, 1.6] },
+        { art: "forest", anim: true, clouds: [1.2, 0.8] },
+        { art: "ruins", anim: true, clouds: [] },
+        { art: "field", anim: true, clouds: [0.6, 0.9, 1.4] }
+    ]
+    readonly property var scene: pixelScenes[bgStyle - 7] || null
+    readonly property string pixelPath: "file://" + dir + "/assets/pixel/"
     // Cosmic on the Spotify player follows the genre: its rim colours come from the genre palette
     readonly property var cosmicSpotify: [Qt.lighter(c1, 1.6), Qt.lighter(c2, 1.4), Qt.lighter(c3, 1.6), Qt.lighter(c1, 1.1)]
     property int bgStyle: 0
     property real seconds: 0
     property string styleNote: ""
+    // the browser (Shift+B): every background by category. A new background needs a name here and a picture in assets/thumbs.
+    readonly property var bgGroups: [
+        { title: "Favorites", names: favorites },
+        { title: "Color and light", names: ["Silk", "Water", "Lava lamp", "Balance"] },
+        { title: "Space", names: ["Starfield", "Cosmic"] },
+        { title: "Pixel art", names: ["Cloudy sky", "Twilight field", "Forest", "Night town", "Ruins", "Pixel beach"] }
+    ]
+    readonly property var favorites: Array.from(prefs.favorites).filter(n => bgStyles.includes(n))
+    // Kept between restarts: favorites, whether opening shuffles, which categories it picks from, and the last background
+    FileView {
+        path: Quickshell.statePath("backgrounds.json")
+        blockLoading: true; printErrors: false       // no file yet on the first run
+        onLoaded: if (root.bgStyles.includes(prefs.last)) root.bgStyle = root.bgStyles.indexOf(prefs.last)
+        onAdapterUpdated: writeAdapter()
+        JsonAdapter {
+            id: prefs
+            property list<string> favorites: []
+            property bool shuffle: true
+            property list<string> shuffleFrom: ["Color and light", "Space", "Pixel art"]
+            property string last: ""
+        }
+    }
+    onBgStyleChanged: prefs.last = bgStyles[bgStyle]
+    readonly property var shuffleGroups: bgGroups.filter(g => prefs.shuffleFrom.includes(g.title) && g.names.length)
+    function shuffleBackground() {      // a random one from the chosen categories, not the one already showing; no category chosen = all of them
+        const pool = shuffleGroups.length ? shuffleGroups.reduce((all, g) => all.concat(g.names), []) : bgStyles;
+        const others = [...new Set(pool)].filter(n => n !== bgStyles[bgStyle]);
+        if (others.length) bgStyle = bgStyles.indexOf(others[Math.floor(Math.random() * others.length)]);
+    }
+    function toggleFavorite(name) {
+        const at = browseCards[browseAt];
+        prefs.favorites = favorites.includes(name) ? favorites.filter(n => n !== name) : favorites.concat(name);
+        const same = browseCards.findIndex(c => c.group === at.group && c.name === at.name);     // rows shift: stay on the same card
+        browseAt = same >= 0 ? same : Math.min(browseAt, browseCards.length - 1);
+    }
+    function toggleCategory(title) {
+        const on = prefs.shuffleFrom.includes(title);
+        prefs.shuffleFrom = on ? Array.from(prefs.shuffleFrom).filter(t => t !== title) : Array.from(prefs.shuffleFrom).concat(title);
+    }
+    // every card with its place on the 6-wide grid, worked out the same way the browser's Flow wraps the categories
+    readonly property var browseCards: {
+        const cards = [];
+        let row = 0, col = 0, tall = 0, y = 0;      // top and bottom: the part to scroll into view, heading included on a category's first line
+        for (const g of bgGroups) {
+            const wide = g.title === "Favorites" ? 6 : Math.min(6, g.names.length);
+            if (col + wide > 6) { row += tall; y += 66 + tall * 206; col = 0; tall = 0; }
+            g.names.forEach((name, i) => {
+                const line = Math.floor(i / 6);
+                cards.push({ group: g.title, name: name, row: row + line, col: col + i % 6, top: y + (line ? 46 + line * 206 : 0), bottom: y + 46 + (line + 1) * 206 });
+            });
+            tall = Math.max(tall, 1, Math.ceil(g.names.length / 6)); col += wide;
+        }
+        return cards;
+    }
+    property bool browsing: false
+    property int browseAt: 0            // position in browseCards
+    function openBrowser() { browseAt = Math.max(0, browseCards.findIndex(c => c.name === bgStyles[bgStyle])); browsing = true; browserKeys.mouseAt = null; browserKeys.forceActiveFocus(); browserKeys.reveal(); }
+    function closeBrowser() { browsing = false; keys.forceActiveFocus(); }
+    function pickBackground(name) { setStyle(bgStyles.indexOf(name)); closeBrowser(); }
     function nextStyle() { setStyle((bgStyle + 1) % bgStyles.length); }
     function setStyle(i) { bgStyle = i; styleNote = "Background: " + bgStyles[i]; styleTimer.restart(); }
     Timer { id: styleTimer; interval: 1500; onTriggered: root.styleNote = "" }
@@ -283,6 +330,22 @@ ShellRoot {
         font.weight: Font.Medium
         color: "white"
         renderType: Text.NativeRendering
+        style: root.scene ? Text.Outline : Text.Normal      // pixel clouds are near white and drift behind the text
+        styleColor: "#90101828"
+    }
+
+    component SheetLabel: Label { style: Text.Normal }      // on the solid sheets, where no outline is needed
+
+    component Pill: Rectangle {     // a switch: filled when on
+        id: pill
+        property bool on: false
+        property string text: ""
+        signal clicked()
+        width: pillText.implicitWidth + 28; height: 32; radius: 16
+        color: on ? "white" : "transparent"
+        border.width: 1; border.color: on ? "white" : Qt.rgba(1, 1, 1, pillMouse.containsMouse ? 0.8 : 0.35)
+        SheetLabel { id: pillText; anchors.centerIn: parent; text: pill.text; font.pixelSize: 14; color: pill.on ? "#08070c" : "white" }
+        MouseArea { id: pillMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: pill.clicked() }
     }
 
     component IconButton: Item {
@@ -311,6 +374,7 @@ ShellRoot {
         property bool selected: false
         signal clicked()
         signal added()
+        signal album()
         height: 72
         Rectangle { anchors.fill: parent; radius: 8; visible: sr.selected; color: Qt.tint("#08070c", root.alpha(root.c1, 0.7)) }
         ClippingRectangle {
@@ -320,11 +384,18 @@ ShellRoot {
             Image { anchors.fill: parent; source: sr.song.thumb || ""; asynchronous: true; fillMode: Image.PreserveAspectCrop }
         }
         Column {
-            anchors { left: thumb.right; leftMargin: 14; right: parent.right; rightMargin: 60; verticalCenter: parent.verticalCenter }
+            anchors { left: thumb.right; leftMargin: 14; right: parent.right; rightMargin: 170; verticalCenter: parent.verticalCenter }
             Label { width: parent.width; text: sr.song.name; font.pixelSize: 18; elide: Text.ElideRight }
-            Label { width: parent.width; text: sr.song.artist; font.pixelSize: 14; opacity: 0.72; elide: Text.ElideRight }
+            Label { width: parent.width; text: sr.song.artist + "  \u00B7  " + sr.song.album; font.pixelSize: 14; opacity: 0.72; elide: Text.ElideRight }
         }
         MouseArea { anchors.fill: parent; onClicked: sr.clicked() }
+        Rectangle {     // play it inside its album
+            anchors { right: parent.right; rightMargin: 60; verticalCenter: parent.verticalCenter }
+            width: 100; height: 32; radius: 16; color: "transparent"
+            border.width: 1; border.color: Qt.rgba(1, 1, 1, albumMouse.containsMouse ? 0.8 : 0.35)
+            Label { anchors.centerIn: parent; text: "From album"; font.pixelSize: 13; opacity: albumMouse.containsMouse ? 1 : 0.75 }
+            MouseArea { id: albumMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: sr.album() }
+        }
         Item {      // add to queue
             anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
             width: 44; height: 44
@@ -343,7 +414,7 @@ ShellRoot {
         WlrLayershell.keyboardFocus: root.shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
         WlrLayershell.namespace: "music"
         color: root.c0
-        onVisibleChanged: if (visible) { root.searching = false; keys.forceActiveFocus(); }
+        onVisibleChanged: if (visible) { root.searching = false; root.browsing = false; keys.forceActiveFocus(); }
 
         IdleInhibitor { window: win; enabled: root.shown }     // no screen-off, lock or sleep from idling while the player is open
 
@@ -381,6 +452,7 @@ ShellRoot {
         }
         Rectangle { id: blank; width: 1; height: 1; color: "black"; visible: false; layer.enabled: true }   // stand-in texture when there is no simulation
         ShaderEffect {
+            visible: !root.scene
             anchors.fill: parent
             fragmentShader: "file://" + root.dir + "/assets/folds.frag.qsb"
             property var water: rippleLoader.item ? rippleLoader.item.texture : blank
@@ -388,7 +460,7 @@ ShellRoot {
             property real energy: root.energy
             property real aspect: win.width / win.height
             property vector2d mouse: root.pointer
-            property real style: root.bgStyle === 6 ? 6.2 : root.bgStyle === 7 ? 7.2 : root.bgStyle   // x.2 = Light rain / Prism in the Spotify layout
+            property real style: root.bgStyle
             property real clock: root.seconds
             property vector2d slowMouse: root.slowPointer
             property vector2d drag: {
@@ -407,18 +479,55 @@ ShellRoot {
                     else root.pointer = root.lag = root.slowPointer = Qt.vector2d(99, 99);
                 }
             }
-            property color c0: root.bgStyle === 5 ? root.cosmicSpotify[0] : root.bgStyle >= 6 ? root.spotifyThemeColor(0) : root.c0
-            property color c1: root.bgStyle === 5 ? root.cosmicSpotify[1] : root.bgStyle >= 6 ? root.spotifyThemeColor(1) : root.c1
-            property color c2: root.bgStyle === 5 ? root.cosmicSpotify[2] : root.bgStyle >= 6 ? root.spotifyThemeColor(2) : root.c2
-            property color c3: root.bgStyle === 5 ? root.cosmicSpotify[3] : root.bgStyle >= 6 ? root.spotifyThemeColor(3) : root.c3
+            property color c0: root.bgStyle === 5 ? root.cosmicSpotify[0] : root.bgStyle === 6 ? root.balanceColors[0] : root.c0
+            property color c1: root.bgStyle === 5 ? root.cosmicSpotify[1] : root.bgStyle === 6 ? root.balanceColors[1] : root.c1
+            property color c2: root.bgStyle === 5 ? root.cosmicSpotify[2] : root.bgStyle === 6 ? root.balanceColors[2] : root.c2
+            property color c3: root.bgStyle === 5 ? root.cosmicSpotify[3] : root.bgStyle === 6 ? root.balanceColors[3] : root.c3
             layer.enabled: true                     // drawn small and stretched: the look is soft, and it keeps the GPU cost low
             layer.textureSize: root.bgStyle >= 6 ? Qt.size(1920, 1080) : Qt.size(960, 540)   // full size where the backgrounds have thin lines
             layer.smooth: true
         }
-        Image { visible: root.bgStyle !== 6 && root.bgStyle !== 8; anchors.fill: parent; source: "file://" + root.dir + "/assets/mesh.png"; fillMode: Image.Tile; smooth: false; horizontalAlignment: Image.AlignLeft; verticalAlignment: Image.AlignTop }
+        Item {      // pixel-art backgrounds: whole art pixels, scaled up to cover the screen
+            id: pixels
+            visible: root.scene !== null
+            width: 480; height: 270; anchors.centerIn: parent; clip: true
+            scale: Math.max(win.width / 480, win.height / 270)
+            Image { source: root.scene ? root.pixelPath + root.scene.art + ".png" : ""; smooth: false }
+            Item {  // the ruins' watcher: blinks, vanishes for a few seconds, comes back a step closer, then starts over at the top
+                id: watcher
+                readonly property bool on: root.shown && root.scene !== null && root.scene.art === "ruins"
+                property int stage: 0
+                property bool here: true
+                property bool open: true
+                readonly property string path: root.pixelPath + "watcher" + stage
+                visible: on && here
+                onOnChanged: { stage = 0; here = true; open = true; creep.interval = 14000; }
+                Image { source: watcher.path + ".png"; smooth: false }
+                Image { source: watcher.path + "-eyes.png"; smooth: false; visible: watcher.open }
+                Timer { interval: 4000; running: watcher.visible; repeat: true
+                    onTriggered: { watcher.open = !watcher.open; if (watcher.open) interval = 2000 + Math.random() * 5000; else interval = 150; } }
+                Timer { id: creep; interval: 14000; running: watcher.on; repeat: true
+                    onTriggered: {
+                        if (!watcher.here) watcher.stage = (watcher.stage + 1) % 4;
+                        watcher.here = !watcher.here;
+                        interval = watcher.here ? 12000 + Math.random() * 12000 : 3000 + Math.random() * 3000;
+                    } }
+            }
+            Image { source: root.scene && root.scene.anim ? root.pixelPath + root.scene.art + "-anim.png" : ""; smooth: false; y: -270 * (Math.floor(root.seconds * 10) % 32) }
+            Repeater {
+                model: root.scene ? root.scene.clouds.map((v, i) => ({ src: root.pixelPath + root.scene.art + "-cloud" + i + ".png", speed: v })) : []
+                Image {
+                    required property var modelData
+                    source: modelData.src; smooth: false
+                    width: 960; height: 270; fillMode: Image.TileHorizontally
+                    x: Math.round(((root.seconds * modelData.speed) % 480) * pixels.scale) / pixels.scale - 480
+                }
+            }
+        }
+        Image { visible: root.bgStyle < 6; anchors.fill: parent; source: "file://" + root.dir + "/assets/mesh.png"; fillMode: Image.Tile; smooth: false; horizontalAlignment: Image.AlignLeft; verticalAlignment: Image.AlignTop }
         Image {     // film grain, jumped to a random spot 4 times a second so it shifts gently
             id: grain
-            visible: root.bgStyle !== 6 && root.bgStyle !== 8      // Light rain has no filter; Balance uses its own grain
+            visible: root.bgStyle < 6      // Balance uses its own grain; pixel art stays clean
             x: -220; y: -220; width: parent.width + 220; height: parent.height + 220
             source: "file://" + root.dir + "/assets/grain.png"; fillMode: Image.Tile; opacity: 0.3
             horizontalAlignment: Image.AlignLeft; verticalAlignment: Image.AlignTop
@@ -429,7 +538,7 @@ ShellRoot {
         }
         ShaderEffect {      // Balance's own slow, smooth grain, at full resolution
             anchors.fill: parent
-            visible: root.bgStyle === 8      // Light rain has no filter; Balance has heavy grain
+            visible: root.bgStyle === 6      // Balance has heavy grain
             fragmentShader: "file://" + root.dir + "/assets/ytfilter.frag.qsb"
             property real clock: root.seconds
             property vector2d size: Qt.vector2d(width, height)
@@ -438,7 +547,7 @@ ShellRoot {
             property real lines: 0
             property real edge: 0
         }
-        Image { visible: root.bgStyle !== 6; anchors.fill: parent; source: "file://" + root.dir + "/assets/vignette.png" }
+        Image { visible: !root.scene; anchors.fill: parent; source: "file://" + root.dir + "/assets/vignette.png" }
 
         // ---- everything else is laid out at 1920x1080 and scaled to the screen ----
         Item {
@@ -453,7 +562,7 @@ ShellRoot {
                 Keys.onSpacePressed: root.control(["toggle"])
                 Keys.onLeftPressed: root.control(["prev"])
                 Keys.onRightPressed: root.control(["next"])
-                Keys.onPressed: e => { if (e.key === Qt.Key_D) root.startDj(); else if (e.key === Qt.Key_B) root.nextStyle(); }
+                Keys.onPressed: e => { if (e.key === Qt.Key_D) root.startDj(); else if (e.key === Qt.Key_B) (e.modifiers & Qt.ShiftModifier) ? root.openBrowser() : root.nextStyle(); }
             }
 
             // left column: title, record, queue
@@ -591,6 +700,128 @@ ShellRoot {
             Label { anchors { bottom: parent.bottom; bottomMargin: 12; horizontalCenter: parent.horizontalCenter }
                 visible: root.error !== ""; text: root.error; font.pixelSize: 14; color: "#ffb4a8" }
 
+            // background browser: one card per background, 6 across, grouped by category
+            Rectangle {
+                id: browser
+                anchors.fill: parent
+                color: "#08070c"
+                opacity: root.browsing ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                MouseArea { anchors.fill: parent; onClicked: root.closeBrowser() }
+                Item {
+                    id: browserKeys
+                    readonly property var card: root.browseCards[root.browseAt] || null
+                    property var mouseAt: null
+                    function moved(item, m) {       // true once the mouse really moves; cards appearing or scrolling under a resting mouse don't count
+                        const p = item.mapToItem(browser, m.x, m.y), was = mouseAt;
+                        mouseAt = p;
+                        return was !== null && Math.abs(p.x - was.x) + Math.abs(p.y - was.y) > 1;
+                    }
+                    function step(d) { const i = root.browseAt + d; if (i >= 0 && i < root.browseCards.length) { root.browseAt = i; reveal(); } }
+                    function line(d) {        // the nearest card in the next row that has any
+                        const row = card.row + d, near = root.browseCards.map((c, i) => ({ i: i, row: c.row, off: Math.abs(c.col - card.col) })).filter(c => c.row === row).sort((a, b) => a.off - b.off);
+                        if (near.length) { root.browseAt = near[0].i; reveal(); }
+                    }
+                    function reveal() {       // scroll just enough to show the selected row
+                        if (!card) return;
+                        shelf.contentY = Math.max(card.bottom - shelf.height, Math.min(card.top - 6, shelf.contentY), 0);
+                    }
+                    Keys.onLeftPressed: step(-1)
+                    Keys.onRightPressed: step(1)
+                    Keys.onUpPressed: line(-1)
+                    Keys.onDownPressed: line(1)
+                    Keys.onReturnPressed: root.pickBackground(card.name)
+                    Keys.onEnterPressed: root.pickBackground(card.name)
+                    Keys.onSpacePressed: root.pickBackground(card.name)
+                    Keys.onEscapePressed: root.closeBrowser()
+                    Keys.onPressed: e => {
+                        if (e.key === Qt.Key_B) root.closeBrowser();
+                        else if (e.key === Qt.Key_F) { root.toggleFavorite(card.name); reveal(); }
+                        else if (e.key === Qt.Key_S) prefs.shuffle = !prefs.shuffle;
+                        else if (e.key === Qt.Key_C && prefs.shuffle) root.toggleCategory(card.group);
+                    }
+                }
+                Item {
+                    x: 112; y: 56; width: 1696; height: 60
+                    SheetLabel { anchors.verticalCenter: parent.verticalCenter; text: "Backgrounds"; font.pixelSize: 44; font.weight: Font.DemiBold }
+                    Row {
+                        anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                        spacing: 18
+                        SheetLabel { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 16; opacity: 0.75
+                            text: !prefs.shuffle ? "Always opens with " + root.bgStyles[root.bgStyle]
+                                : "Each open picks from " + (root.shuffleGroups.length ? root.shuffleGroups.map(g => g.title).join(", ") : "all backgrounds") }
+                        Pill { anchors.verticalCenter: parent.verticalCenter; height: 40; radius: 20; on: prefs.shuffle; text: prefs.shuffle ? "Shuffle on" : "Shuffle off"; onClicked: prefs.shuffle = !prefs.shuffle }
+                    }
+                }
+                Flickable {
+                    id: shelf
+                    x: 100; y: 148; width: 1720; height: 846; clip: true      // a little wider than the cards, so the white frame isn't cut
+                    contentHeight: groups.height; boundsBehavior: Flickable.StopAtBounds
+                    Behavior on contentY { enabled: !shelf.moving; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                    Flow {
+                        id: groups
+                        x: 12; width: 1696; spacing: 20
+                        Repeater {
+                            model: root.bgGroups.length         // a count, so a new favorite doesn't rebuild every card
+                            Item {
+                                id: group
+                                required property int index
+                                readonly property string title: root.bgGroups[index].title
+                                readonly property var names: root.bgGroups[index].names
+                                readonly property bool isFavorites: index === 0
+                                readonly property int lines: Math.max(1, Math.ceil(names.length / 6))
+                                width: (isFavorites ? 6 : Math.min(6, names.length)) * 286 - 20; height: 46 + lines * 206
+                                SheetLabel { y: 4; text: group.title; font.pixelSize: 22; opacity: 0.8 }
+                                Pill { anchors.right: parent.right; visible: prefs.shuffle && group.names.length > 0
+                                    on: prefs.shuffleFrom.includes(group.title); text: on ? "In shuffle" : "Not in shuffle"; onClicked: root.toggleCategory(group.title) }
+                                Rectangle {     // holds the row open, so the first favorite doesn't push the cards out from under the mouse
+                                    visible: group.names.length === 0
+                                    y: 46; width: parent.width; height: 150; radius: 10; color: "transparent"; border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.14)
+                                    SheetLabel { anchors.centerIn: parent; text: "No favorites yet. Click the heart on a background, or press F."; font.pixelSize: 18; opacity: 0.7 }
+                                }
+                                Flow {
+                                    y: 46; width: parent.width; spacing: 20
+                                    Repeater {
+                                        model: group.names
+                                        Item {
+                                            id: card
+                                            required property string modelData
+                                            readonly property bool selected: browserKeys.card !== null && browserKeys.card.group === group.title && browserKeys.card.name === modelData
+                                            readonly property bool favorite: root.favorites.includes(modelData)
+                                            function select() { root.browseAt = root.browseCards.findIndex(c => c.group === group.title && c.name === modelData); }
+                                            width: 266; height: 186
+                                            Rectangle { visible: card.selected; x: -5; y: -5; width: 276; height: 160; radius: 14; color: "transparent"; border.width: 2; border.color: "white" }
+                                            ClippingRectangle {
+                                                width: 266; height: 150; radius: 10; color: "#222"
+                                                Image { anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                                                    source: "file://" + root.dir + "/assets/thumbs/" + card.modelData.toLowerCase().replace(/ /g, "-") + ".jpg" }
+                                            }
+                                            Rectangle { width: 266; height: 150; radius: 10; color: "transparent"; border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.14) }     // dark previews keep an edge
+                                            SheetLabel { y: 160; text: card.modelData; font.pixelSize: 18 }
+                                            SheetLabel { y: 162; anchors.right: parent.right; visible: root.bgStyles[root.bgStyle] === card.modelData; text: "In use"; font.pixelSize: 15; opacity: 0.75 }
+                                            MouseArea { anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                onPositionChanged: m => { if (browserKeys.moved(this, m)) card.select(); }
+                                                onClicked: root.pickBackground(card.modelData) }
+                                            Rectangle {     // the heart: always there on favorites, on the rest only while selected
+                                                anchors { right: parent.right; top: parent.top; margins: 8 }
+                                                width: 40; height: 40; radius: 20; color: heartMouse.containsMouse ? "#d008070c" : "#9008070c"
+                                                visible: card.favorite || card.selected
+                                                Image { anchors.centerIn: parent; width: 20; height: 20; sourceSize: Qt.size(40, 40); source: "file://" + root.dir + "/assets/" + (card.favorite ? "heart-full" : "heart") + ".svg" }
+                                                MouseArea { id: heartMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                    onPositionChanged: m => { if (browserKeys.moved(this, m)) card.select(); }
+                                                    onClicked: { card.select(); root.toggleFavorite(card.modelData); } }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                SheetLabel { x: 112; y: 1022; text: "Arrows  move     Enter  use it     F  favorite     C  category in shuffle     S  shuffle on or off     Esc  close"; font.pixelSize: 14; opacity: 0.6 }
+            }
+
             // search: solid screen, no blur
             Rectangle {
                 id: sheet
@@ -613,16 +844,33 @@ ShellRoot {
                             onTextChanged: debounce.restart()
                             Keys.onUpPressed: root.selected = Math.max(0, root.selected - 1)
                             Keys.onDownPressed: root.selected = Math.min(root.results.length - 1, root.selected + 1)
-                            Keys.onReturnPressed: e => (e.modifiers & Qt.ShiftModifier) ? root.addToQueue(root.selected) : root.play(root.selected)
-                            Keys.onEnterPressed: e => (e.modifiers & Qt.ShiftModifier) ? root.addToQueue(root.selected) : root.play(root.selected)
+                            Keys.onReturnPressed: e => (e.modifiers & Qt.ShiftModifier) ? root.addToQueue(root.selected) : root.play(root.selected, e.modifiers & Qt.ControlModifier)
+                            Keys.onEnterPressed: e => (e.modifiers & Qt.ShiftModifier) ? root.addToQueue(root.selected) : root.play(root.selected, e.modifiers & Qt.ControlModifier)
                             Keys.onEscapePressed: root.closeSearch()
                             Label { anchors.fill: parent; visible: !input.text; text: "Search Spotify"; font: input.font; opacity: 0.45 }
                         }
-                        Label { anchors { right: parent.right; bottom: parent.bottom; bottomMargin: 10 } text: root.error || root.addedNote; font.pixelSize: 16; opacity: 0.8 }
-                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: input.activeFocus ? "white" : Qt.rgba(1, 1, 1, 0.3) }
+                        Label { anchors { right: parent.right; bottom: parent.bottom; bottomMargin: 10 } text: root.error || root.addedNote || (root.loading ? "Searching…" : ""); font.pixelSize: 16; opacity: 0.8 }
+                        Rectangle { id: underline; anchors.bottom: parent.bottom; width: parent.width; height: 2; color: input.activeFocus ? "white" : Qt.rgba(1, 1, 1, 0.3)
+                            opacity: root.loading ? 0.25 : 1; Behavior on opacity { NumberAnimation { duration: 200 } } }
+                        Item {      // while searching: a glow in the song's colour runs along the underline, like a needle tracking a groove
+                            anchors.bottom: parent.bottom; anchors.bottomMargin: -1; width: parent.width; height: 4; clip: true
+                            opacity: root.loading ? 1 : 0; visible: opacity > 0
+                            Behavior on opacity { NumberAnimation { duration: 200 } }
+                            Rectangle {
+                                id: sweep
+                                width: 260; height: 4; radius: 2
+                                gradient: Gradient { orientation: Gradient.Horizontal
+                                    GradientStop { position: 0; color: "transparent" }
+                                    GradientStop { position: 0.5; color: Qt.tint(Qt.lighter(root.c1, 1.8), "#80ffffff") }
+                                    GradientStop { position: 1; color: "transparent" } }
+                                NumberAnimation on x { from: -260; to: 760; duration: 1000; loops: Animation.Infinite; easing.type: Easing.InOutSine; running: root.loading }
+                            }
+                        }
                     }
                     ListView {
                         width: parent.width; height: 600
+                        opacity: root.loading && root.results.length ? 0.4 : 1      // old results dim while new ones load
+                        Behavior on opacity { NumberAnimation { duration: 200 } }
                         clip: true; spacing: 2
                         model: root.results
                         currentIndex: root.selected
@@ -634,9 +882,11 @@ ShellRoot {
                             selected: index === root.selected
                             onClicked: { root.selected = index; root.play(index); }
                             onAdded: root.addToQueue(index)
+                            onAlbum: { root.selected = index; root.play(index, true); }
                         }
                         Label { visible: root.results.length === 0 && root.resultsFor !== "" && root.resultsFor === input.text; text: "No songs match that search."; font.pixelSize: 18; opacity: 0.7 }
                     }
+                    Label { visible: root.results.length > 0; text: "Enter  just the song     Ctrl+Enter  from its album     Shift+Enter  add to queue"; font.pixelSize: 14; opacity: 0.5 }
                 }
             }
         }

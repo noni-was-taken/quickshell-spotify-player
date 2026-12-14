@@ -223,7 +223,32 @@ vec3 cosmic(vec2 p) {
     float rim = exp(-d * d / (0.11 * 0.11)) + 0.45 * exp(-max(d, 0.0) / 0.35) * step(0.0, d) + 0.3 * exp(d / 0.12) * step(d, 0.0);
     float breathe = 0.85 + 0.15 * sin(clock * 0.3) + 0.25 * energy;
     col += tint * rim * 0.75 * breathe * smoothstep(0.98, 0.6, abs(ang));
+    // space behind the planet: two layers of stars (the nearer one shifts more with the mouse), a faint nebula in the
+    // genre colours, and now and then a shooting star. None of it shows on the planet itself.
+    float space = smoothstep(0.02, 0.25, d);
+    vec3 sky = stars(p, 70.0, 0.55, 0.0035, 0.002, 11.0) * 0.8 + stars(p, 34.0, 0.7, 0.005, 0.004, 23.0);
+    vec2 nq = p * 0.9 + vec2(clock * 0.004, 0.0) - look * 0.02;
+    float neb = smoothstep(0.45, 0.85, fbm(nq * 1.3 + fbm(nq * 2.0 + 3.0)));
+    sky += mix(c3.rgb, c1.rgb, fbm(nq * 0.7 + 7.0)) * neb * 0.16;
+    float ss = floor(clock / 9.0), sf = fract(clock / 9.0);                    // one chance every 9 seconds
+    if (h1(ss) > 0.45) {
+        vec2 s0 = vec2(-1.4 + 2.2 * h1(ss + 1.0), -0.95 + 0.4 * h1(ss + 2.0));
+        vec2 dir = normalize(vec2(0.9, 0.35 + 0.3 * h1(ss + 3.0)));
+        float life = smoothstep(0.0, 0.03, sf) * smoothstep(0.14, 0.06, sf);
+        vec2 head = s0 + dir * sf * 6.0, rel = p - head;
+        float back = -dot(rel, dir), side = dot(rel, vec2(-dir.y, dir.x));
+        sky += vec3(1.0, 0.96, 0.9) * life * exp(-side * side / 0.000012) * step(0.0, back) * exp(-back / 0.12);
+    }
+    col += sky * space;
     col *= mix(0.55, 1.0, smoothstep(-0.05, 0.08, d));   // the planet's body is darker than space
+    // the planet's night side: faint cloud bands that turn slowly, and a few city lights, so it reads as a world
+    float body = smoothstep(0.0, -0.06, d);
+    vec2 pq = q / R;
+    float bands = fbm(vec2(pq.x * 3.0 + clock * 0.006, pq.y * 14.0) + fbm(pq * 5.0));
+    col += mix(c2.rgb, c3.rgb, 0.5) * smoothstep(0.5, 0.8, bands) * 0.08 * body;
+    vec2 cc = floor((pq + vec2(clock * 0.0015, 0.0)) * 260.0);
+    float city = step(0.975, h2(cc)) * step(0.5, fbm(pq * 6.0)) * (0.6 + 0.4 * sin(clock * 0.7 + h2(cc + 3.0) * 20.0));
+    col += mix(c1.rgb, vec3(1.0, 0.85, 0.6), 0.6) * city * 0.7 * body * smoothstep(-0.6, -0.08, d);
     // a small glowing moon that travels slowly along the rim, with a flare that pulses with the bass
     float ma = -0.62 + 0.14 * sin(clock * 0.021);
     vec2 moon = c + (R + 0.04) * vec2(sin(ma * 3.14159), -cos(ma * 3.14159));
@@ -260,122 +285,7 @@ vec3 cosmic(vec2 p) {
     return col;
 }
 
-// ---- YouTube mode (style 6): Light rain. A glowing cloud bank pours thin threads of light down the sides. ----
-// c0 warm glow, c1 light colour, c2 cloud shadow, c3 mist
-float threads(vec2 p, float cx, float w, float seed) {
-    float d = abs(p.x - cx);
-    float inG = 1.0 - smoothstep(w * 0.6, w, d);
-    float lane = (p.x - cx) * 130.0;
-    float id = floor(lane);
-    float on = step(0.4, h1(id + seed));
-    float thin = exp(-sq((fract(lane) - 0.5) / 0.16));
-    float top = -0.5 + 0.05 * sin(clock * 0.13 + seed) + 0.03 * h1(id + seed + 2.0);
-    float len = 0.75 + 0.35 * sin(clock * 0.06 + h1(id + seed) * 6.0);      // each thread slowly lengthens and shortens
-    float y = p.y - top;
-    float fall = smoothstep(0.0, 0.05, y) * exp(-max(y, 0.0) / len);
-    float pulse = 0.72 + 0.28 * sin(y * 7.0 - clock * 0.9 + h1(id + seed + 5.0) * 20.0);   // light running down
-    float shimmer = 0.7 + 0.3 * sin(clock * (0.4 + h1(id) * 1.2) + id);
-    return inG * on * thin * fall * pulse * shimmer * (0.55 + 0.6 * h1(id + seed + 9.0));
-}
-float threadGroups(vec2 p, float spotify) {
-    if (spotify > 0.5)   // Spotify layout: bundles in the gap between record and lyrics, and at the far right
-        return threads(p, -0.5, 0.09, 55.0) + threads(p, 1.45, 0.08, 27.0) + threads(p, 1.62, 0.05, 41.0);
-    return threads(p, -1.50, 0.07, 0.0) + threads(p, -1.31, 0.11, 13.0) + threads(p, 1.33, 0.10, 27.0)
-         + threads(p, 1.53, 0.06, 41.0) + threads(p, -0.45, 0.08, 55.0) + threads(p, 0.52, 0.06, 69.0);
-}
-vec3 lightRain(vec2 p, float spotify) {
-    vec2 look = abs(slowMouse.x) > 50.0 ? vec2(0.0) : slowMouse;
-    float t = clock * 0.018;
-    // sky: deep blue above, softer blue below, darkening again at the very bottom
-    vec3 col = mix(c3.rgb * 0.45, c3.rgb * 1.05, smoothstep(-1.0, 0.5, p.y));
-    col = mix(col, c3.rgb * 0.5, smoothstep(0.6, 1.1, p.y));
-    // the sun behind the cloud
-    vec2 sun = (spotify > 0.5 ? vec2(0.55, -0.62) : vec2(0.0, -0.6)) - look * 0.03;
-    vec2 g = (p - sun) * vec2(0.6, 1.0);
-    col += c0.rgb * 0.45 * exp(-dot(g, g) / 0.35) + c1.rgb * 0.25 * exp(-dot(g, g) / 0.06);
-    // threads of light, with a slight rainbow fringe
-    if (spotify > 0.5) {
-        // soft sun rays fanning down through the gaps in the clouds, slowly shifting
-        vec2 rq = p - sun;
-        float ang = atan(rq.x, rq.y);
-        float rays = fbm(vec2(ang * 5.0, clock * 0.03)) * 0.6 + fbm(vec2(ang * 13.0 + 4.0, clock * 0.05)) * 0.4;
-        rays = smoothstep(0.35, 0.8, rays) * smoothstep(0.05, 0.45, length(rq)) * smoothstep(-0.05, 0.25, rq.y) * exp(-length(rq) * 0.9);
-        col += mix(c0.rgb, c1.rgb, 0.5) * rays * 0.3 * (1.0 + 0.3 * energy);
-    } else {
-        vec2 tp = p + look * vec2(0.07, 0.04);
-        vec3 s = vec3(threadGroups(tp + vec2(0.0016, 0.0), spotify), threadGroups(tp, spotify), threadGroups(tp - vec2(0.0016, 0.0), spotify));
-        col += c1.rgb * s * 1.7 * (1.0 + 0.35 * energy) + c0.rgb * 0.05 * (s.r + s.g + s.b);
-    }
-    // the cloud bank: billowing along the top, with heavier puffs over the threads at the sides
-    vec2 cp = p + look * 0.05;
-    float n = fbm(cp * 1.7 + vec2(t, -t * 0.6) + fbm(cp * 0.9 - t) * 0.9);
-    float shape = max(exp(-sq((cp.y + 0.82) / 0.26)),
-                      exp(-(sq((abs(cp.x) - 1.42) / 0.38) + sq((cp.y + 0.55) / 0.22))));
-    float cloud = smoothstep(0.42, 0.72, n * 0.75 + shape * 0.55);
-    vec3 cloudCol = mix(mix(c0.rgb, c1.rgb, 0.4) * 0.9 + 0.08, c2.rgb, smoothstep(0.5, 0.85, n));
-    col = mix(col, cloudCol, cloud * 0.92);
-    // drifting mist low down
-    float mist = fbm(p * 1.1 + vec2(t * 2.5, t)) * smoothstep(0.0, 0.9, p.y);
-    col = mix(col, c3.rgb * 1.2 + 0.04, mist * 0.25);
-    return col;
-}
-
-// ---- YouTube mode (style 7): Prism. Sunlight through a window falls across a dark surface, out of focus,
-// splitting into colour at its edges. c0 surface, c1 warm light core, c2 cool fringe, c3 shadow ----
-float lightPatch(vec2 p, vec2 c, vec2 r, float ang) {
-    vec2 q = p - c;
-    q = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * q;
-    float d = length(q / r);
-    return smoothstep(1.0, 0.25, d);
-}
-vec3 prismLight(vec2 p, vec2 c, vec2 r, float ang, float split) {
-    // each colour channel sits a little apart, so the edges fringe blue on one side and orange on the other
-    vec2 dir = vec2(cos(ang + 0.6), sin(ang + 0.6)) * split;
-    return vec3(lightPatch(p + dir, c, r, ang), lightPatch(p, c, r, ang), lightPatch(p - dir * 1.4, c, r * 1.05, ang));
-}
-vec3 prism(vec2 p, float spotify) {
-    vec2 look = abs(slowMouse.x) > 50.0 ? vec2(0.0) : slowMouse;
-    vec2 q = p + look * 0.05;
-    // the surface: deep shadow upper left, a lit blue-grey plane lower right
-    float lit = smoothstep(-1.4, 1.2, q.x * 0.55 + q.y * 0.75);
-    vec3 col = mix(c3.rgb, c0.rgb, lit) + c0.rgb * 0.12 * fbm(q * 1.5 + clock * 0.01);
-    // light patches, placed around the video, each drifting slowly on its own path and breathing
-    vec3 light = vec3(0.0);
-    for (int k = 0; k < 8; k++) {
-        float fk = float(k);
-        vec2 home = fk < 0.5 ? vec2(-1.5, 0.62) : fk < 1.5 ? vec2(-1.42, -0.15) : fk < 2.5 ? vec2(0.25, 0.86) : fk < 3.5 ? vec2(-0.55, 0.9)
-                  : fk < 4.5 ? vec2(1.46, 0.3) : fk < 5.5 ? vec2(1.5, 0.78) : fk < 6.5 ? vec2(-0.9, -0.92) : vec2(-1.62, 0.95);
-        vec2 size = fk < 0.5 ? vec2(0.42, 0.28) : fk < 2.5 ? vec2(0.3, 0.13) : fk < 4.5 ? vec2(0.22, 0.12) : vec2(0.18, 0.1);
-        float sp = 0.04 + 0.03 * h1(fk + 1.0);
-        vec2 c = home + vec2(sin(clock * sp + fk * 2.1), cos(clock * sp * 0.8 + fk)) * vec2(0.14, 0.08);
-        vec2 r = size * (1.0 + 0.1 * sin(clock * 0.25 + fk * 1.7));
-        float breathe = 0.7 + 0.3 * sin(clock * (0.15 + 0.1 * h1(fk)) + fk * 2.0);
-        light += prismLight(q, c, r, -0.5 + 0.25 * h1(fk + 11.0), 0.035 + 0.025 * h1(fk + 13.0)) * breathe * (fk < 0.5 ? 1.3 : 1.0);
-    }
-    if (spotify > 0.5) {    // the Spotify player has no video in the middle: a few more patches fill it, softer so lyrics stay readable
-        for (int k = 0; k < 5; k++) {
-            float fk = float(k) + 20.0;
-            vec2 home = k == 0 ? vec2(0.05, -0.45) : k == 1 ? vec2(0.7, 0.1) : k == 2 ? vec2(-0.25, 0.4) : k == 3 ? vec2(1.0, -0.5) : vec2(0.45, 0.62);
-            float sp = 0.035 + 0.03 * h1(fk);
-            vec2 c = home + vec2(sin(clock * sp + fk), cos(clock * sp * 0.8 + fk * 1.3)) * vec2(0.18, 0.1);
-            vec2 r = vec2(0.24, 0.12) * (0.8 + 0.4 * h1(fk + 2.0)) * (1.0 + 0.1 * sin(clock * 0.22 + fk));
-            float breathe = 0.55 + 0.25 * sin(clock * (0.14 + 0.1 * h1(fk + 4.0)) + fk);
-            light += prismLight(q, c, r, -0.5 + 0.25 * h1(fk + 11.0), 0.04) * breathe * 0.75;
-        }
-    }
-    // window slits: bright bars in the top right, shimmering
-    vec2 wq = q - vec2(1.35, -0.78) - look * 0.04;
-    wq = mat2(cos(-0.42), -sin(-0.42), sin(-0.42), cos(-0.42)) * wq;
-    float slots = smoothstep(0.32, 0.18, abs(fract(wq.y * 4.2 + 0.5) - 0.5) * 2.0 - 0.3) * smoothstep(0.75, 0.2, abs(wq.x)) * smoothstep(0.45, 0.2, abs(wq.y));
-    light += vec3(0.95, 1.0, 1.05) * slots * (0.85 + 0.15 * sin(clock * 0.5));
-    // colour the light: a warm white core, cool fringes where the channels separate
-    float core = min(light.r, min(light.g, light.b));
-    vec3 tint = vec3(1.0, 0.97, 0.92) * core + c1.rgb * max(light.r - light.b, 0.0) * 1.3 + c2.rgb * max(light.b - light.r, 0.0) * 1.4
-              + mix(c1.rgb, c2.rgb, 0.5) * max(light.g - core, 0.0) * 0.6;
-    col += tint * 1.15 * (1.0 + 0.3 * energy);
-    return col;
-}
-
+// ---- Balance: grey light sweeps and a warm smear in the genre colours ----
 // ---- Spotify (style 8): Balance. Broad soft sweeps of grey light on black, with one warm smear of colour ----
 float sweep(vec2 p, float ang, float off, float width, float seed) {
     vec2 dir = vec2(cos(ang), sin(ang));
@@ -411,6 +321,6 @@ vec3 balance(vec2 p) {
 void main() {
     vec2 p = (qt_TexCoord0 - 0.5) * vec2(aspect, 1.0) * 2.0;
     vec3 col = style < 0.5 ? silk(p) : style < 1.5 ? waterHalftone(p) : style < 2.5 ? currents(p) : style < 3.5 ? lava(p)
-             : style < 4.5 ? beach(p) : style < 5.5 ? cosmic(p) : style < 6.5 ? lightRain(p, step(6.1, style)) : style < 7.5 ? prism(p, step(7.1, style)) : balance(p);
+             : style < 4.5 ? beach(p) : style < 5.5 ? cosmic(p) : balance(p);
     fragColor = vec4(min(col, vec3(1.0)), 1.0) * qt_Opacity;
 }
